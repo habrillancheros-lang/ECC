@@ -98,12 +98,30 @@ function findShellBinary() {
       timeout: 30000,
     });
     if (!probe.error) {
+      if (process.platform === 'win32' && candidate === 'bash.exe') {
+        const resolved = resolveWinBinary(candidate);
+        if (resolved && /^[A-Z]:\\Windows\\(System32|SysWOW64)\\bash\.exe$/i.test(resolved)) {
+          continue;
+        }
+      }
       _cachedShell = candidate;
       return _cachedShell;
     }
   }
 
   _cachedShell = null;
+  return null;
+}
+
+function resolveWinBinary(name) {
+  const result = spawnSync('where', [name], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 10000,
+  });
+  if (result.status === 0 && result.stdout) {
+    return result.stdout.trim().split(/\r?\n/)[0].trim();
+  }
   return null;
 }
 
@@ -119,6 +137,12 @@ function findBashBinary() {
   for (const candidate of candidates) {
     const probe = spawnSync(candidate, ['-c', ':'], { stdio: 'ignore', windowsHide: true, timeout: 30000 });
     if (!probe.error) {
+      if (process.platform === 'win32' && candidate === 'bash.exe') {
+        const resolved = resolveWinBinary(candidate);
+        if (resolved && /^[A-Z]:\\Windows\\(System32|SysWOW64)\\bash\.exe$/i.test(resolved)) {
+          continue;
+        }
+      }
       _cachedBash = candidate;
       return _cachedBash;
     }
