@@ -66,6 +66,43 @@ function isPowerShellBin(bin) {
   return base === 'pwsh.exe' || base === 'pwsh' || base === 'powershell.exe' || base === 'powershell';
 }
 
+function wslBashExists() {
+  if (process.platform !== 'win32') return false;
+  const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+  try {
+    fs.accessSync(path.join(sysRoot, 'System32', 'bash.exe'), fs.constants.X_OK);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+// Build the candidate list of bash binaries to probe, preferring Git Bash
+// over WSL bash on Windows. WSL bash (System32\bash.exe) runs inside the
+// Linux environment and cannot interpret Windows file paths, so it must never
+// be selected via a bare name — it would be found through CreateProcessW's
+// system-directory search before any PATH entry.
+function getBashCandidates() {
+  const candidates = [];
+  if (process.env.BASH && process.env.BASH.trim() && !isPowerShellBin(process.env.BASH.trim())) {
+    candidates.push(process.env.BASH.trim());
+  }
+  if (process.platform === 'win32') {
+    const progFiles = process.env['ProgramFiles'] || 'C:\\Program Files';
+    const progFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    for (const base of [progFiles, progFilesX86]) {
+      const p = path.join(base, 'Git', 'bin', 'bash.exe');
+      try { fs.accessSync(p, fs.constants.X_OK); candidates.push(p); break; } catch (_) {}
+    }
+    if (!wslBashExists()) {
+      candidates.push('bash.exe', 'bash');
+    }
+  } else {
+    candidates.push('bash', 'sh');
+  }
+  return candidates;
+}
+
 function findShellBinary() {
   if (_cachedShell !== undefined) return _cachedShell;
 
@@ -83,7 +120,14 @@ function findShellBinary() {
     // bash.exe / conhost.exe processes the way MSYS2/Git Bash does.
     // Note: PowerShell is only suitable for .ps1 scripts; callers that need
     // to run .sh scripts (e.g. observe-runner.js) must not use this function.
-    candidates.push('pwsh.exe', 'powershell.exe', 'bash.exe', 'bash');
+    candidates.push('pwsh.exe', 'powershell.exe');
+    // Only add bash fallbacks if WSL bash won't shadow them.
+    // CreateProcessW searches System32 before PATH, so on a WSL-enabled
+    // machine bare 'bash.exe' always resolves to WSL bash (which cannot
+    // interpret Windows file paths).
+    if (!wslBashExists()) {
+      candidates.push('bash.exe', 'bash');
+    }
   } else {
     candidates.push('bash', 'sh');
   }
@@ -110,11 +154,7 @@ function findShellBinary() {
 function findBashBinary() {
   if (_cachedBash !== undefined) return _cachedBash;
 
-  const candidates = [];
-  if (process.env.BASH && process.env.BASH.trim() && !isPowerShellBin(process.env.BASH.trim())) {
-    candidates.push(process.env.BASH.trim());
-  }
-  candidates.push('bash.exe', 'bash');
+  const candidates = getBashCandidates();
 
   for (const candidate of candidates) {
     const probe = spawnSync(candidate, ['-c', ':'], { stdio: 'ignore', windowsHide: true, timeout: 30000 });
